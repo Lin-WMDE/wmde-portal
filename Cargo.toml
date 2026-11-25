@@ -1,8 +1,9 @@
 [package]
 name = "xdg-desktop-portal-cosmic"
-version = "1.11.0"
+version = "1.12.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
+rust-version = "1.95.0"
 
 [features]
 default = ["systemd"]
@@ -10,36 +11,31 @@ wgpu = ["libcosmic/wgpu"]
 systemd = ["dep:tracing-journald"]
 
 [dependencies]
-anyhow = "1.0.102"
-ashpd = "0.12"
+anyhow = "1.0.105"
+ashpd = { version = "0.13", features = ["screencast"] }
 # WMDE: use our forked file manager's file-chooser dialog instead of pop-os/cosmic-files.
 cosmic-files = { package = "wmde-files", path = "../wmde-files", default-features = false, features = [
     "gvfs",
     "wayland",
 ] }
-cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols", rev = "c0cff4d" }
-cosmic-client-toolkit = { git = "https://github.com/pop-os/cosmic-protocols", rev = "c0cff4d" }
+cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols" }
+cosmic-client-toolkit = { git = "https://github.com/pop-os/cosmic-protocols" }
 futures = "0.3"
 async-io = "2" # runtime-agnostic Timer for capture timeouts (works under tokio and block_on)
 image = "0.25"
-# wmde-bg renamed its config crate to `wmde-bg-config` (ships the `fun.wmde.Background`
-# id); alias it back to the `cosmic-bg-config` key so `cosmic_bg_config::` imports keep
-# resolving, and so the portal reads the same wallpaper state the wmde-bg daemon writes.
-cosmic-bg-config = { package = "wmde-bg-config", path = "../wmde-bg/config" }
-memmap2 = "0.9.10"
-# pipewire = { git = "https://github.com/pop-os/pipewire-rs" }
-pipewire = { git = "https://gitlab.freedesktop.org/pipewire/pipewire-rs", features = [
-    "v0_3_33",
-] }
+memmap2 = "0.9.12"
+pipewire = { version = "0.10", features = ["v0_3_33"] }
+pipewire-sys = "0.10"
+spa_sys = { package = "libspa-sys", version = "0.10" }
 png = "0.18"
 reis = { version = "0.7", features = ["tokio"] }
 rustix = { version = "1.1", features = ["fs", "time"] }
 # spa_sys = { package = "libspa-sys", git = "https://github.com/pop-os/pipewire-rs" }
-zbus = { version = "5.15.0", default-features = false, features = ["tokio"] }
+zbus = { version = "6.5.0", default-features = false, features = ["tokio"] }
 gbm = "0.18.0"
-wayland-protocols = "0.32.12"
-dirs = "6.0.0"
-jiff = "0.2"
+wayland-protocols = "0.32.13"
+dirs = "7.0.0"
+jiff = "1.0.3"
 url = "2.5"
 # i18n
 i18n-embed = { version = "0.16", features = [
@@ -47,15 +43,13 @@ i18n-embed = { version = "0.16", features = [
     "desktop-requester",
 ] }
 i18n-embed-fl = "0.10"
-rust-embed = "8.11.0"
+rust-embed = "8.14.0"
 # Workspace
 cosmic-config.workspace = true
 serde.workspace = true
-spa_sys = { package = "libspa-sys", git = "https://gitlab.freedesktop.org/pipewire/pipewire-rs" }
-pipewire-sys = { git = "https://gitlab.freedesktop.org/pipewire/pipewire-rs" }
 tempfile = "3.27.0"
-tokio = { version = "1.52.1", features = ["macros", "net", "rt", "sync"] }
-wayland-client = { version = "0.31.14" }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync"] }
+wayland-client = { version = "0.31.15" }
 tracing = "0.1.44"
 tracing-journald = { version = "0.3.2", optional = true }
 tracing-subscriber = "0.3.23"
@@ -78,12 +72,13 @@ features = [
 
 [workspace.dependencies]
 cosmic-config = { git = "https://github.com/pop-os/libcosmic" }
-log = "0.4.29"
-serde = "1.0.228"
+log = "0.4.35"
+serde = "1.0.229"
 
 [dev-dependencies]
-gst = { package = "gstreamer", version = "0.25.1" }
-clap = { version = "4.6.1", features = ["derive"] }
+ashpd = { version = "0.13", features = ["file_chooser", "screencast"] }
+gst = { package = "gstreamer", version = "0.25.4" }
+clap = { version = "4.6.9", features = ["derive"] }
 
 # Build libcosmic/cosmic-config/cosmic-theme/iced from the local WMDE fork so the
 # rebranded config-root and fun.wmde.* ids resolve. The portal reads color-scheme +
@@ -107,6 +102,17 @@ iced_tiny_skia = { path = "../libcosmic/iced/tiny_skia" }
 iced_wgpu = { path = "../libcosmic/iced/wgpu" }
 iced_widget = { path = "../libcosmic/iced/widget" }
 iced_winit = { path = "../libcosmic/iced/winit" }
+cosmic-launch = { path = "../libcosmic/cosmic-launch" }
+
+# libcosmic's desktop feature takes cosmic-settings-config (through cosmic-launch) from
+# pop-os/cosmic-settings-daemon; ours reads the fun.wmde ids. One table per source.
+[patch."https://github.com/pop-os/cosmic-settings-daemon"]
+cosmic-settings-config = { path = "../wmde-settings-daemon/config" }
+
+# cosmic-launch takes switcheroo-control-zbus by git; every crate of that source comes
+# from our bindings fork, one table for it.
+[patch."https://github.com/pop-os/dbus-settings-bindings"]
+switcheroo-control-zbus = { path = "../wmde-dbus-settings-bindings/switcheroo-control" }
 
 # Some transitive deps pin libcosmic/cosmic-config via the trailing-slash and .git URL
 # variants; patch those too so a single (local) libcosmic resolves across the graph.
@@ -121,3 +127,6 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+[profile.dev]
+opt-level = 3

@@ -14,7 +14,6 @@ use cosmic::widget::autosize::autosize;
 use cosmic::widget::{self, Column, Id, button, dropdown, icon, text};
 use std::collections::HashMap;
 use tokio::sync::mpsc::Sender;
-use zbus::zvariant;
 
 use crate::app::CosmicPortal;
 use crate::wayland::WaylandHelper;
@@ -27,8 +26,8 @@ const DIALOG_WIDTH: f32 = 570.0;
 //(ID returned with the response, choices (ID, label), label, initial selection or "" meaning the portal should choose)
 type AccessDialogChoice = (String, String, Vec<(String, String)>, String);
 
-#[derive(zvariant::DeserializeDict, zvariant::Type, Debug, Clone)]
-#[zvariant(signature = "a{sv}")]
+#[derive(zbus::DeserializeDict, zbus::Type, Debug, Clone)]
+#[zbus(signature = "a{sv}")]
 pub(crate) struct AccessDialogOptions {
     modal: Option<bool>,
     deny_label: Option<String>,
@@ -37,8 +36,8 @@ pub(crate) struct AccessDialogOptions {
     choices: Option<Vec<AccessDialogChoice>>,
 }
 
-#[derive(zvariant::SerializeDict, zvariant::Type, Debug, Clone)]
-#[zvariant(signature = "a{sv}")]
+#[derive(zbus::SerializeDict, zbus::Type, Debug, Clone)]
+#[zbus(signature = "a{sv}")]
 pub struct AccessDialogResult {
     choices: Vec<(String, String)>,
 }
@@ -59,7 +58,7 @@ impl Access {
     #[allow(clippy::too_many_arguments)]
     async fn access_dialog(
         &self,
-        handle: zvariant::ObjectPath<'_>,
+        handle: zbus::ObjectPath<'_>,
         app_id: &str,
         parent_window: &str,
         title: &str,
@@ -84,7 +83,14 @@ impl Access {
             .choices
             .iter()
             .flatten()
-            .map(|(id, _, _, initial)| (id.clone(), initial.clone()))
+            .map(|(id, _, choices, initial)| {
+                // A choice without options is a boolean, shown as an unchecked checkbox by default
+                if choices.is_empty() && initial.is_empty() {
+                    (id.clone(), "false".to_owned())
+                } else {
+                    (id.clone(), initial.clone())
+                }
+            })
             .filter(|(_, value)| !value.is_empty())
             .collect();
         if let Err(err) = self
@@ -117,15 +123,18 @@ impl Access {
 #[derive(Debug, Clone)]
 pub enum Msg {
     Allow,
+    /// unlike `Cancel` (Escape), reports the choices too
+    Deny,
     Cancel,
     Choice(usize, usize),
+    Toggle(usize, bool),
     /// Moves the modal window by its title bar.
     Drag,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct AccessDialogArgs {
-    pub handle: zvariant::ObjectPath<'static>,
+    pub handle: zbus::ObjectPath<'static>,
     pub app_id: String,
     pub parent_window: String,
     pub title: String,
@@ -202,6 +211,14 @@ pub(crate) fn view(portal: &CosmicPortal) -> cosmic::Element<'_, Msg> {
     for (i, ((id, label, choices, initial), choice_labels)) in
         choices.iter().zip(&args.choice_labels).enumerate()
     {
+        if choices.is_empty() {
+            let checked = args.active_choices.get(id).is_some_and(|v| v == "true");
+            let checkbox = widget::checkbox(checked)
+                .label(label.as_str())
+                .on_toggle(move |b| Msg::Toggle(i, b));
+            options.push(checkbox.into());
+            continue;
+        }
         let label = text(label);
         let active_choice = args
             .active_choices
@@ -233,7 +250,7 @@ pub(crate) fn view(portal: &CosmicPortal) -> cosmic::Element<'_, Msg> {
             .clone()
             .unwrap_or_else(|| fl!("cancel")),
     )
-    .on_press(Msg::Cancel);
+    .on_press(Msg::Deny);
 
     let allow_button = button::text(
         args.options
@@ -298,7 +315,9 @@ pub fn update_msg(
 ) -> cosmic::Task<cosmic::Action<crate::app::Msg>> {
     match msg {
         Msg::Allow => {
-            let args = portal.access_args.take().unwrap();
+            let Some(args) = portal.access_args.take() else {
+                return cosmic::Task::none();
+            };
             let tx = args.tx.clone();
             let choices = args.active_choices.clone().into_iter().collect();
             cosmic::Task::batch([
@@ -311,8 +330,28 @@ pub fn update_msg(
                 args.destroy_surface().discard(),
             ])
         }
+        Msg::Deny => {
+            let Some(args) = portal.access_args.take() else {
+                return cosmic::Task::none();
+            };
+            let tx = args.tx.clone();
+            let choices = args.active_choices.clone().into_iter().collect();
+            cosmic::Task::batch([
+                cosmic::task::future::<(), ()>(async move {
+                    _ = tx
+                        .send(PortalResponse::CancelledWith(AccessDialogResult {
+                            choices,
+                        }))
+                        .await;
+                })
+                .discard(),
+                args.destroy_surface().discard(),
+            ])
+        }
         Msg::Cancel => {
-            let args = portal.access_args.take().unwrap();
+            let Some(args) = portal.access_args.take() else {
+                return cosmic::Task::none();
+            };
             let tx = args.tx.clone();
             cosmic::Task::batch([
                 cosmic::task::future::<(), ()>(async move {
@@ -324,12 +363,24 @@ pub fn update_msg(
                 args.destroy_surface().discard(),
             ])
         }
+        Msg::Toggle(i, checked) => {
+            let Some(args) = portal.access_args.as_mut() else {
+                return cosmic::Task::none();
+            };
+            if let Some(choice) = args.options.choices.as_ref().and_then(|x| x.get(i)) {
+                args.active_choices
+                    .insert(choice.0.clone(), checked.to_string());
+            }
+            cosmic::iced::Task::none()
+        }
         Msg::Drag => match portal.access_args.as_ref() {
             Some(args) => portal.core.drag(Some(args.access_id)),
             None => cosmic::iced::Task::none(),
         },
         Msg::Choice(i, j) => {
-            let args = portal.access_args.as_mut().unwrap();
+            let Some(args) = portal.access_args.as_mut() else {
+                return cosmic::Task::none();
+            };
             if let Some(choice) = args.options.choices.as_ref().and_then(|x| x.get(i))
                 && let Some((option_id, _)) = choice.2.get(j)
             {

@@ -9,7 +9,6 @@
 //! already uses.
 
 use std::collections::HashMap;
-use zbus::zvariant;
 
 use crate::PortalResponse;
 
@@ -17,8 +16,8 @@ use crate::PortalResponse;
 const SHOT_NAME: &str = "fun.wmde.Screenshot";
 const SHOT_PATH: &str = "/fun/wmde/Screenshot";
 
-#[derive(zvariant::DeserializeDict, zvariant::Type, Clone, Debug)]
-#[zvariant(signature = "a{sv}")]
+#[derive(zbus::DeserializeDict, zbus::Type, Clone, Debug)]
+#[zbus(signature = "a{sv}")]
 pub struct ScreenshotOptions {
     /// Read by nobody here, and kept anyway: the field has to exist for the dictionary to
     /// deserialise, and dropping it would make a caller that sets it fail instead of being
@@ -31,14 +30,14 @@ pub struct ScreenshotOptions {
     choose_destination: Option<bool>,
 }
 
-#[derive(zvariant::SerializeDict, zvariant::Type)]
-#[zvariant(signature = "a{sv}")]
+#[derive(zbus::SerializeDict, zbus::Type)]
+#[zbus(signature = "a{sv}")]
 pub struct ScreenshotResult {
     uri: String,
 }
 
-#[derive(zvariant::SerializeDict, zvariant::Type)]
-#[zvariant(signature = "a{sv}")]
+#[derive(zbus::SerializeDict, zbus::Type)]
+#[zbus(signature = "a{sv}")]
 pub struct PickColorResult {
     color: (f64, f64, f64), // (ddd)
 }
@@ -50,7 +49,7 @@ impl Screenshot {
     async fn screenshot(
         &self,
         #[zbus(connection)] connection: &zbus::Connection,
-        _handle: zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
         _app_id: &str,
         _parent_window: &str,
         options: ScreenshotOptions,
@@ -86,10 +85,10 @@ impl Screenshot {
     /// something this desktop offers, so saying so is more honest than an empty overlay.
     async fn pick_color(
         &self,
-        _handle: zvariant::ObjectPath<'_>,
+        _handle: zbus::ObjectPath<'_>,
         _app_id: &str,
         _parent_window: &str,
-        _options: HashMap<String, zvariant::Value<'_>>,
+        _options: HashMap<String, zbus::Variant<'_>>,
     ) -> PortalResponse<PickColorResult> {
         PortalResponse::Other
     }

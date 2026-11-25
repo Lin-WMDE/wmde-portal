@@ -411,6 +411,9 @@ impl WaylandHelper {
             tracing::warn!("initial wayland roundtrip failed (connection/protocol error): {}", err);
         }
 
+        // iced's event loop reads this connection's socket on its own thread and can queue events
+        // for this queue at any moment. A thread in `blocking_dispatch` isn't woken by that and can
+        // sleep with an event pending, so wait on the queue's waker, which that read wakes.
         thread::spawn(move || {
             // Mark the event loop dead on ANY exit - a clean dispatch-error break OR a
             // handler panic unwinding the thread - so capture entry points fail fast
@@ -418,8 +421,16 @@ impl WaylandHelper {
             // `event_queue` on the way out also cancels any in-flight frame senders.
             let _guard = EventLoopGuard(data.wayland_helper.clone());
             loop {
-                match event_queue.blocking_dispatch(&mut data) {
-                    Ok(_) => {}
+                let result = futures::executor::block_on(std::future::poll_fn(|cx| {
+                    let result = event_queue.poll_dispatch_pending(cx, &mut data);
+                    // Handlers send requests, and this replaces the flush `blocking_dispatch` did.
+                    if let Err(err) = event_queue.flush() {
+                        tracing::error!("wayland flush: {}", err);
+                    }
+                    result
+                }));
+                match result {
+                    Ok(never) => match never {},
                     // One unparseable event. The offending message has already been
                     // popped off the queue and the connection itself is still usable,
                     // so log it and keep dispatching rather than losing every later
@@ -773,13 +784,7 @@ impl OutputHandler for AppData {
         self.wayland_helper.set_output_info(&output, None);
 
         let mut outputs = self.wayland_helper.inner.outputs.lock().unwrap();
-        if let Some(idx) = outputs.iter().position(|x| x == &output) {
-            outputs.remove(idx);
-        } else {
-            // Protocol edge case: destroyed an output we were not tracking. Skip rather
-            // than panic (a panic here would kill the whole dispatch thread).
-            tracing::warn!("output_destroyed for an untracked output; ignoring");
-        }
+        outputs.retain(|x| x != &output);
         self.update_output_toplevels();
     }
 }

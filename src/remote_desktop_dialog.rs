@@ -26,7 +26,6 @@ use std::sync::LazyLock;
 use tokio::sync::mpsc;
 use wayland_client::protocol::wl_output::WlOutput;
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
-use zbus::zvariant;
 
 pub static REMOTE_DESKTOP_ID: LazyLock<window::Id> = LazyLock::new(window::Id::unique);
 pub static REMOTE_DESKTOP_WIDGET_ID: LazyLock<widget::Id> =
@@ -40,7 +39,7 @@ pub struct RemoteDesktopResponse {
 
 pub async fn hide_remote_desktop_prompt(
     subscription_tx: &mpsc::Sender<crate::subscription::Event>,
-    session_handle: &zvariant::ObjectPath<'_>,
+    session_handle: &zbus::ObjectPath<'_>,
 ) {
     let _ = subscription_tx
         .send(crate::subscription::Event::CancelRemoteDesktop(
@@ -52,7 +51,7 @@ pub async fn hide_remote_desktop_prompt(
 #[allow(clippy::too_many_arguments)]
 pub async fn show_remote_desktop_prompt(
     subscription_tx: &mpsc::Sender<crate::subscription::Event>,
-    session_handle: &zvariant::ObjectPath<'_>,
+    session_handle: &zbus::ObjectPath<'_>,
     app_id: String,
     device_types: u32,
     persist_mode: u32,
@@ -219,7 +218,7 @@ fn select_sources_label(
 
 #[derive(Debug, Clone)]
 pub struct Args {
-    session_handle: zvariant::ObjectPath<'static>,
+    session_handle: zbus::ObjectPath<'static>,
     app_name: Option<String>,
     app_icon: Option<String>,
     device_types: u32,
@@ -254,10 +253,17 @@ pub enum Msg {
     Cancel,
 }
 
+/// A client using ScreenCast needs at least one source selected before it can be
+/// allowed. Otherwise it gets a session with no streams.
+fn can_allow(args: &Args) -> bool {
+    !args.screen_cast_enabled || !args.capture_sources.is_empty()
+}
+
 /// Grant the request and dismiss the dialog, persisting the consent unless the
 /// user picked "allow once".
 fn allow(portal: &mut CosmicPortal, once: bool) -> cosmic::Task<crate::app::Msg> {
-    if let Some(args) = portal.remote_desktop_args.take() {
+    // Enter reaches this without going through the disabled button.
+    if let Some(args) = portal.remote_desktop_args.take_if(|args| can_allow(args)) {
         let persist_mode = if once {
             PERSIST_NONE
         } else {
@@ -328,7 +334,7 @@ pub fn update_args(portal: &mut CosmicPortal, args: Args) -> cosmic::Task<crate:
 
 pub fn cancel(
     portal: &mut CosmicPortal,
-    session_handle: zvariant::ObjectPath<'static>,
+    session_handle: zbus::ObjectPath<'static>,
 ) -> cosmic::Task<crate::app::Msg> {
     if portal
         .remote_desktop_args
@@ -374,9 +380,11 @@ pub(crate) fn view(portal: &CosmicPortal) -> cosmic::Element<'_, Msg> {
     let devices = widget::row::with_children(devices).spacing(spacing.space_l as f32);
 
     let deny_button = widget::button::standard(fl!("deny")).on_press(Msg::Cancel);
-    let allow_button = widget::button::standard(allow_label(args.persist_mode))
-        .class(cosmic::style::Button::Suggested)
-        .on_press(Msg::Allow);
+    let mut allow_button = widget::button::standard(allow_label(args.persist_mode))
+        .class(cosmic::style::Button::Suggested);
+    if can_allow(args) {
+        allow_button = allow_button.on_press(Msg::Allow);
+    }
 
     let mut dialog = widget::dialog()
         .title(fl!("remote-desktop"))
@@ -391,8 +399,11 @@ pub(crate) fn view(portal: &CosmicPortal) -> cosmic::Element<'_, Msg> {
         .primary_action(allow_button);
 
     if args.persist_mode != PERSIST_NONE {
-        dialog = dialog
-            .tertiary_action(widget::button::text(fl!("allow-once")).on_press(Msg::AllowOnce));
+        let mut allow_once_button = widget::button::text(fl!("allow-once"));
+        if can_allow(args) {
+            allow_once_button = allow_once_button.on_press(Msg::AllowOnce);
+        }
+        dialog = dialog.tertiary_action(allow_once_button);
     }
 
     if args.screen_cast_enabled {

@@ -6,7 +6,7 @@ use cosmic::cosmic_theme::palette::Srgba;
 use cosmic::iced::Subscription;
 use futures::{SinkExt, StreamExt, future};
 use tokio::sync::mpsc::Receiver;
-use zbus::{Connection, fdo, zvariant};
+use zbus::{Connection, fdo};
 
 use crate::access::Access;
 use crate::file_chooser::FileChooser;
@@ -23,9 +23,9 @@ pub enum Event {
     Access(crate::access::AccessDialogArgs),
     FileChooser(crate::file_chooser::Args),
     Screencast(crate::screencast_dialog::Args),
-    CancelScreencast(zvariant::ObjectPath<'static>),
+    CancelScreencast(zbus::ObjectPath<'static>),
     RemoteDesktop(crate::remote_desktop_dialog::Args),
-    CancelRemoteDesktop(zvariant::ObjectPath<'static>),
+    CancelRemoteDesktop(zbus::ObjectPath<'static>),
     Accent(Srgba),
     IsDark(bool),
     HighContrast(bool),
@@ -49,8 +49,9 @@ pub(crate) fn portal_subscription(
             std::any::TypeId::of::<wayland::WaylandHelper>().hash(state);
         }
     }
-    Subscription::batch([
-        Subscription::run_with(Wrapper { helper }, |Wrapper { helper }| {
+    Subscription::batch([Subscription::run_with(
+        Wrapper { helper },
+        |Wrapper { helper }| {
             let helper = helper.clone();
             cosmic::iced::stream::channel(10, |mut output| async move {
                 let mut state = State::Init;
@@ -61,8 +62,8 @@ pub(crate) fn portal_subscription(
                     }
                 }
             })
-        }),
-    ])
+        },
+    )])
 }
 
 pub(crate) async fn process_changes(
@@ -74,22 +75,19 @@ pub(crate) async fn process_changes(
         State::Init => {
             let (tx, rx) = tokio::sync::mpsc::channel(10);
 
-            let connection = zbus::connection::Builder::session()?
-                .serve_at(DBUS_PATH, Access::new(wayland_helper.clone(), tx.clone()))?
-                .serve_at(DBUS_PATH, FileChooser::new(tx.clone()))?
+            let connection = zbus::connection::Builder::session()
+                .serve_at(DBUS_PATH, Access::new(wayland_helper.clone(), tx.clone()))
+                .serve_at(DBUS_PATH, FileChooser::new(tx.clone()))
                 .serve_at(
                     DBUS_PATH,
                     RemoteDesktop::new(wayland_helper.clone(), tx.clone()),
-                )?
-                .serve_at(
-                    DBUS_PATH,
-                    Screenshot,
-                )?
+                )
+                .serve_at(DBUS_PATH, Screenshot)
                 .serve_at(
                     DBUS_PATH,
                     ScreenCast::new(wayland_helper.clone(), tx.clone()),
-                )?
-                .serve_at(DBUS_PATH, Settings::new())?
+                )
+                .serve_at(DBUS_PATH, Settings::new())
                 .build()
                 .await?;
 
@@ -148,7 +146,7 @@ pub(crate) async fn process_changes(
                                 iface_ref.signal_emitter(),
                                 APPEARANCE_NAMESPACE,
                                 ACCENT_COLOR_KEY,
-                                zvariant::Array::from(
+                                zbus::Array::from(
                                     [iface.accent.red, iface.accent.green, iface.accent.blue]
                                         .as_slice(),
                                 )
@@ -170,7 +168,7 @@ pub(crate) async fn process_changes(
                                 iface_ref.signal_emitter(),
                                 APPEARANCE_NAMESPACE,
                                 COLOR_SCHEME_KEY,
-                                zvariant::Value::from(iface.color_scheme as u32),
+                                zbus::Variant::from(iface.color_scheme as u32),
                             )
                             .await?;
                     }
@@ -189,7 +187,7 @@ pub(crate) async fn process_changes(
                                 iface_ref.signal_emitter(),
                                 APPEARANCE_NAMESPACE,
                                 CONTRAST_KEY,
-                                zvariant::Value::from(iface.contrast as u32),
+                                zbus::Variant::from(iface.contrast as u32),
                             )
                             .await?;
                     }
