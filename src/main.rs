@@ -7,7 +7,6 @@ use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, fmt};
 use zbus::object_server::{InterfaceRef, SignalEmitter};
 
-
 mod access;
 mod app;
 mod buffer;

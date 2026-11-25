@@ -1,3 +1,4 @@
+use async_io::Timer;
 use cosmic_client_toolkit::screencopy::{
     CaptureCursorSession, CaptureFrame, CaptureOptions, CaptureSession, Capturer, FailureReason,
     Formats, Frame, ScreencopyCursorSessionData, ScreencopyCursorSessionDataExt,
@@ -15,7 +16,6 @@ use cosmic_client_toolkit::sctk::shm::{Shm, ShmHandler};
 use cosmic_client_toolkit::sctk::{self};
 use cosmic_client_toolkit::toplevel_info::{ToplevelInfo, ToplevelInfoState};
 use cosmic_client_toolkit::workspace::WorkspaceState;
-use async_io::Timer;
 use futures::channel::oneshot;
 use futures::future::{Either, select};
 use std::collections::HashMap;
@@ -404,11 +404,17 @@ impl WaylandHelper {
         // later capture attempt surfaces the failure via CAPTURE_TIMEOUT), but log it
         // honestly as a connection/protocol error.
         if let Err(err) = event_queue.flush() {
-            tracing::warn!("initial wayland flush failed (connection/protocol error): {}", err);
+            tracing::warn!(
+                "initial wayland flush failed (connection/protocol error): {}",
+                err
+            );
         }
 
         if let Err(err) = event_queue.roundtrip(&mut data) {
-            tracing::warn!("initial wayland roundtrip failed (connection/protocol error): {}", err);
+            tracing::warn!(
+                "initial wayland roundtrip failed (connection/protocol error): {}",
+                err
+            );
         }
 
         // iced's event loop reads this connection's socket on its own thread and can queue events
@@ -445,7 +451,10 @@ impl WaylandHelper {
                     // restarting the service; our user unit has no `Restart=`, so a
                     // panic would take the portal down for the whole session.
                     Err(err) => {
-                        tracing::error!("wayland event dispatch failed, stopping event loop: {}", err);
+                        tracing::error!(
+                            "wayland event dispatch failed, stopping event loop: {}",
+                            err
+                        );
                         break;
                     }
                 }
@@ -524,7 +533,10 @@ impl WaylandHelper {
                 .unwrap();
 
             if let Err(err) = self.inner.conn.flush() {
-                tracing::warn!("wayland flush failed while creating capture session: {}", err);
+                tracing::warn!(
+                    "wayland flush failed while creating capture session: {}",
+                    err
+                );
             }
 
             SessionInner {
