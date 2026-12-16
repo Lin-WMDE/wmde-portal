@@ -20,8 +20,14 @@ license=('GPL-3.0-or-later')
 options=('!lto' '!debug')
 # depends: libcosmic runtime set (same as wmde-files) + pipewire (ScreenCast) and the
 # xdg-desktop-portal frontend this backend plugs into. Verify with namcap if in doubt.
+# xdg-desktop-portal-gtk is the second backend in wmde-portals.conf: its Settings serves
+# the org.gnome.desktop.interface keys (icon theme, cursor theme, fonts) from gsettings,
+# which ours does not. The frontend only uses backends present when it starts, so the gtk
+# backend has to be there from the first session: installed later with gtk4, it stays
+# unused until the frontend restarts, and GTK4 apps on Wayland fall back to a missing
+# icon theme meanwhile.
 depends=('glibc' 'gcc-libs' 'glib2' 'libxkbcommon' 'wayland' 'mesa' 'fontconfig'
-         'freetype2' 'pipewire' 'xdg-desktop-portal')
+         'freetype2' 'pipewire' 'xdg-desktop-portal' 'xdg-desktop-portal-gtk')
 # makedepends: toolchain/libs that build the fork in Docker + pipewire headers for
 # the pipewire-sys/spa-sys bindgen build.
 makedepends=('rust' 'cargo' 'git' 'clang' 'lld' 'pkgconf' 'glib2' 'mesa' 'wayland'
