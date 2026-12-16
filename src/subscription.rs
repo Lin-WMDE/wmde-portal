@@ -15,7 +15,7 @@ use crate::screencast::ScreenCast;
 use crate::screenshot::Screenshot;
 use crate::{
     ACCENT_COLOR_KEY, APPEARANCE_NAMESPACE, COLOR_SCHEME_KEY, CONTRAST_KEY, ColorScheme, Contrast,
-    DBUS_NAME, DBUS_PATH, Settings, wayland,
+    DBUS_NAME, DBUS_PATH, GNOME_DESKTOP_INTERFACE_NAMESPACE, Settings, gnome_interface, wayland,
 };
 
 #[derive(Clone, Debug)]
@@ -29,13 +29,22 @@ pub enum Event {
     Accent(Srgba),
     IsDark(bool),
     HighContrast(bool),
+    // WMDE: fresh org.gnome.desktop.interface values; only the keys that differ are signalled.
+    InterfaceLook(gnome_interface::Look),
+    InterfaceCursor(gnome_interface::Cursor),
     Init(tokio::sync::mpsc::Sender<Event>),
     NameLost,
 }
 
 pub enum State {
     Init,
-    Waiting(Connection, Receiver<Event>),
+    // WMDE: the third field keeps the watcher of the compositor's cursor keys alive; it is
+    // held, never read.
+    Waiting(
+        Connection,
+        Receiver<Event>,
+        #[allow(dead_code)] Option<Box<dyn std::any::Any + Send>>,
+    ),
 }
 
 pub(crate) fn portal_subscription(
@@ -75,6 +84,16 @@ pub(crate) async fn process_changes(
         State::Init => {
             let (tx, rx) = tokio::sync::mpsc::channel(10);
 
+            // WMDE: `Settings::new` runs gsettings for the font sizes.
+            let settings = tokio::task::spawn_blocking(Settings::new).await?;
+            let cursor_tx = tx.clone();
+            // The watcher calls back on its own thread, outside the runtime.
+            let cursor_watch = gnome_interface::Cursor::watch(move |cursor| {
+                _ = cursor_tx.blocking_send(Event::InterfaceCursor(cursor));
+            })
+            .inspect_err(|err| tracing::warn!(?err, "Cannot watch the compositor's cursor keys"))
+            .ok();
+
             let connection = zbus::connection::Builder::session()
                 .serve_at(DBUS_PATH, Access::new(wayland_helper.clone(), tx.clone()))
                 .serve_at(DBUS_PATH, FileChooser::new(tx.clone()))
@@ -87,7 +106,7 @@ pub(crate) async fn process_changes(
                     DBUS_PATH,
                     ScreenCast::new(wayland_helper.clone(), tx.clone()),
                 )
-                .serve_at(DBUS_PATH, Settings::new())
+                .serve_at(DBUS_PATH, settings)
                 .build()
                 .await?;
 
@@ -101,9 +120,9 @@ pub(crate) async fn process_changes(
             connection.request_name(DBUS_NAME).await?;
 
             _ = output.send(Event::Init(tx)).await;
-            *state = State::Waiting(connection, rx);
+            *state = State::Waiting(connection, rx, cursor_watch);
         }
-        State::Waiting(conn, rx) => {
+        State::Waiting(conn, rx, _) => {
             while let Some(event) = rx.recv().await {
                 match event {
                     Event::Access(args) => {
@@ -191,12 +210,52 @@ pub(crate) async fn process_changes(
                             )
                             .await?;
                     }
+                    Event::InterfaceLook(look) => {
+                        let object_server = conn.object_server();
+                        let iface_ref = object_server.interface::<_, Settings>(DBUS_PATH).await?;
+                        let mut iface = iface_ref.get_mut().await;
+                        let old = iface.look.entries();
+                        iface.look = look;
+                        let new = iface.look.entries();
+                        emit_changed(&iface, iface_ref.signal_emitter(), &old, &new).await?;
+                    }
+                    Event::InterfaceCursor(cursor) => {
+                        let object_server = conn.object_server();
+                        let iface_ref = object_server.interface::<_, Settings>(DBUS_PATH).await?;
+                        let mut iface = iface_ref.get_mut().await;
+                        let old = iface.cursor.entries();
+                        iface.cursor = cursor;
+                        let new = iface.cursor.entries();
+                        emit_changed(&iface, iface_ref.signal_emitter(), &old, &new).await?;
+                    }
                     Event::Init(_) => {}
                     Event::NameLost => {}
                 }
             }
         }
     };
+    Ok(())
+}
+
+/// WMDE: `SettingChanged` for each org.gnome.desktop.interface key whose value differs.
+async fn emit_changed(
+    iface: &Settings,
+    emitter: &zbus::object_server::SignalEmitter<'_>,
+    old: &[(&'static str, gnome_interface::Value)],
+    new: &[(&'static str, gnome_interface::Value)],
+) -> zbus::Result<()> {
+    for ((key, old), (_, new)) in old.iter().zip(new) {
+        if old != new {
+            iface
+                .setting_changed(
+                    emitter,
+                    GNOME_DESKTOP_INTERFACE_NAMESPACE,
+                    key,
+                    new.variant(),
+                )
+                .await?;
+        }
+    }
     Ok(())
 }
 

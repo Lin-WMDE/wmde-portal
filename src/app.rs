@@ -143,7 +143,9 @@ impl cosmic::Application for CosmicPortal {
                 }
                 subscription::Event::Accent(_)
                 | subscription::Event::IsDark(_)
-                | subscription::Event::HighContrast(_) => cosmic::iced::Task::none(),
+                | subscription::Event::HighContrast(_)
+                | subscription::Event::InterfaceLook(_)
+                | subscription::Event::InterfaceCursor(_) => cosmic::iced::Task::none(),
                 subscription::Event::Init(tx) => {
                     self.tx = Some(tx);
                     Task::none()
@@ -256,6 +258,26 @@ impl cosmic::Application for CosmicPortal {
             msgs.push(subscription::Event::HighContrast(
                 new_theme.is_high_contrast,
             ));
+        }
+        // WMDE: the theme's icon theme and fonts are org.gnome.desktop.interface keys too.
+        if (old.icon_theme != new_theme.icon_theme
+            || old.font.family != new_theme.font.family
+            || old.mono_font.family != new_theme.mono_font.family)
+            && let Some(tx) = self.tx.clone()
+        {
+            let icon_theme = new_theme.icon_theme.clone();
+            let font_family = new_theme.font.family.clone();
+            let mono_family = new_theme.mono_font.family.clone();
+            tokio::spawn(async move {
+                // `Look::new` runs gsettings for the font sizes.
+                let look = tokio::task::spawn_blocking(move || {
+                    crate::gnome_interface::Look::new(icon_theme, &font_family, &mono_family)
+                })
+                .await;
+                if let Ok(look) = look {
+                    _ = tx.send(subscription::Event::InterfaceLook(look)).await;
+                }
+            });
         }
         {
             if let Some(tx) = self.tx.clone() {

@@ -12,6 +12,7 @@ mod app;
 mod buffer;
 mod documents;
 mod file_chooser;
+mod gnome_interface;
 mod localize;
 mod remote_desktop;
 mod remote_desktop_dialog;
@@ -215,13 +216,19 @@ struct Settings {
     pub color_scheme: ColorScheme,
     pub contrast: Contrast,
     pub accent: Srgba<f64>,
+    // WMDE: the org.gnome.desktop.interface keys GTK4 takes from the portal.
+    pub look: gnome_interface::Look,
+    pub cursor: gnome_interface::Cursor,
 }
 
 impl Settings {
+    /// Runs `gsettings` for the font sizes (`gnome_interface::Look::new`), so it blocks.
     pub fn new() -> Self {
         let theme = cosmic::theme::system_preference();
         let cosmic = theme.cosmic();
         Self {
+            look: gnome_interface::Look::from_theme(cosmic),
+            cursor: gnome_interface::Cursor::read(),
             contrast: if cosmic.is_high_contrast {
                 Contrast::High
             } else {
@@ -234,6 +241,14 @@ impl Settings {
             },
             accent: cosmic.accent_color().into_format(),
         }
+    }
+}
+
+impl Settings {
+    fn gnome_interface_entries(&self) -> Vec<(&'static str, gnome_interface::Value)> {
+        let mut entries = self.look.entries().to_vec();
+        entries.extend(self.cursor.entries());
+        entries
     }
 }
 
@@ -287,6 +302,11 @@ impl Settings {
                         TEXT_SCALING_FACTOR_KEY.to_string(),
                         zbus::OwnedVariant::from(1.0_f64),
                     );
+                    for (key, value) in self.gnome_interface_entries() {
+                        if let Some(value) = value.owned_variant() {
+                            inner.insert(key.to_string(), value);
+                        }
+                    }
                     map.insert(GNOME_DESKTOP_INTERFACE_NAMESPACE.to_string(), inner);
                 }
                 _ => {}
@@ -313,6 +333,12 @@ impl Settings {
             (GNOME_DESKTOP_INTERFACE_NAMESPACE, TEXT_SCALING_FACTOR_KEY) => {
                 Ok(zbus::OwnedVariant::from(1.0_f64))
             }
+            (GNOME_DESKTOP_INTERFACE_NAMESPACE, key) => self
+                .gnome_interface_entries()
+                .into_iter()
+                .find(|(k, _)| *k == key)
+                .and_then(|(_, value)| value.owned_variant())
+                .ok_or_else(|| zbus::fdo::Error::Failed("Unknown namespace or key".to_string())),
             _ => Err(zbus::fdo::Error::Failed(
                 "Unknown namespace or key".to_string(),
             )),
