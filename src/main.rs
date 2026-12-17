@@ -248,6 +248,10 @@ impl Settings {
     fn gnome_interface_entries(&self) -> Vec<(&'static str, gnome_interface::Value)> {
         let mut entries = self.look.entries().to_vec();
         entries.extend(self.cursor.entries());
+        entries.push((
+            gnome_interface::OVERLAY_SCROLLING_KEY,
+            gnome_interface::Value::Bool(false),
+        ));
         entries
     }
 }

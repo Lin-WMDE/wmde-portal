@@ -4,8 +4,9 @@
 // missing from the answer takes GTK's built-in default rather than settings.ini, and that
 // default icon theme ("gnome") is not installed, which leaves GTK4 apps with hicolor alone. The
 // values are the ones wmde-settings-daemon writes to gsettings for GTK3 and X11: the icon theme
-// and font families of the current theme, the compositor's cursor theme and size, and font
-// sizes kept from gsettings.
+// and font families of the current theme, the compositor's cursor theme and size, font sizes
+// kept from gsettings, and scroll bars always shown, as in libcosmic, rather than GTK's overlay
+// ones.
 
 use std::process::Command;
 
@@ -16,6 +17,7 @@ pub const FONT_NAME_KEY: &str = "font-name";
 pub const MONOSPACE_FONT_NAME_KEY: &str = "monospace-font-name";
 pub const CURSOR_THEME_KEY: &str = "cursor-theme";
 pub const CURSOR_SIZE_KEY: &str = "cursor-size";
+pub const OVERLAY_SCROLLING_KEY: &str = "overlay-scrolling";
 
 const COMP_CONFIG_ID: &str = "fun.wmde.Comp";
 const COMP_CURSOR_THEME_KEY: &str = "cursor_theme";
@@ -31,6 +33,7 @@ const DEFAULT_FONT_SIZE: &str = "9";
 pub enum Value {
     Str(String),
     Int(i32),
+    Bool(bool),
 }
 
 impl Value {
@@ -38,6 +41,7 @@ impl Value {
         match self {
             Value::Str(s) => zbus::OwnedVariant::try_from(zbus::Variant::from(s.as_str())).ok(),
             Value::Int(i) => Some(zbus::OwnedVariant::from(*i)),
+            Value::Bool(b) => Some(zbus::OwnedVariant::from(*b)),
         }
     }
 
@@ -45,6 +49,7 @@ impl Value {
         match self {
             Value::Str(s) => zbus::Variant::from(s.as_str()),
             Value::Int(i) => zbus::Variant::from(*i),
+            Value::Bool(b) => zbus::Variant::from(*b),
         }
     }
 }
