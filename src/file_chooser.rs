@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use tokio::sync::mpsc::Sender;
 
 use crate::app::{CosmicPortal, Msg as AppMsg};
-use crate::{PortalResponse, subscription};
+use crate::{PortalResponse, Request, subscription};
 
 pub(crate) type Dialog = cosmic_files::dialog::Dialog<Msg>;
 
@@ -143,8 +143,13 @@ impl FileChooser {
         Self { tx }
     }
 
+    /// WMDE: the request is exported as `org.freedesktop.impl.portal.Request` at `handle`
+    /// for as long as the dialog is open. The frontend calls its `Close` when the calling
+    /// program cancels or leaves the bus, and the dialog is then closed instead of staying on
+    /// screen with no one to answer.
     async fn run(
         &self,
+        connection: &zbus::Connection,
         handle: zbus::ObjectPath<'_>,
         app_id: &str,
         parent_window: &str,
@@ -153,27 +158,36 @@ impl FileChooser {
     ) -> PortalResponse<FileChooserResult> {
         tracing::debug!("file chooser {handle}, {app_id}, {parent_window}, {title}, {options:?}");
 
-        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-        if let Err(err) = self
-            .tx
-            .send(subscription::Event::FileChooser(Args {
-                handle: handle.to_owned(),
-                app_id: app_id.to_string(),
-                parent_window: parent_window.to_string(),
-                title: title.to_string(),
-                options,
-                tx,
-            }))
-            .await
-        {
-            tracing::error!("failed to send file chooser event: {}", err);
-            return PortalResponse::Other;
-        }
-        if let Some(res) = rx.recv().await {
-            res
-        } else {
-            PortalResponse::Cancelled
-        }
+        let on_cancel = || async {
+            let _ = self
+                .tx
+                .send(subscription::Event::CancelFileChooser(handle.to_owned()))
+                .await;
+        };
+        Request::run(connection, &handle, on_cancel, async {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+            if let Err(err) = self
+                .tx
+                .send(subscription::Event::FileChooser(Args {
+                    handle: handle.to_owned(),
+                    app_id: app_id.to_string(),
+                    parent_window: parent_window.to_string(),
+                    title: title.to_string(),
+                    options,
+                    tx,
+                }))
+                .await
+            {
+                tracing::error!("failed to send file chooser event: {}", err);
+                return PortalResponse::Other;
+            }
+            if let Some(res) = rx.recv().await {
+                res
+            } else {
+                PortalResponse::Cancelled
+            }
+        })
+        .await
     }
 }
 
@@ -181,6 +195,7 @@ impl FileChooser {
 impl FileChooser {
     async fn open_file(
         &self,
+        #[zbus(connection)] connection: &zbus::Connection,
         handle: zbus::ObjectPath<'_>,
         app_id: &str,
         parent_window: &str,
@@ -188,6 +203,7 @@ impl FileChooser {
         options: OpenFileOptions,
     ) -> PortalResponse<FileChooserResult> {
         self.run(
+            connection,
             handle,
             app_id,
             parent_window,
@@ -199,6 +215,7 @@ impl FileChooser {
 
     async fn save_file(
         &self,
+        #[zbus(connection)] connection: &zbus::Connection,
         handle: zbus::ObjectPath<'_>,
         app_id: &str,
         parent_window: &str,
@@ -206,6 +223,7 @@ impl FileChooser {
         options: SaveFileOptions,
     ) -> PortalResponse<FileChooserResult> {
         self.run(
+            connection,
             handle,
             app_id,
             parent_window,
@@ -217,6 +235,7 @@ impl FileChooser {
 
     async fn save_files(
         &self,
+        #[zbus(connection)] connection: &zbus::Connection,
         handle: zbus::ObjectPath<'_>,
         app_id: &str,
         parent_window: &str,
@@ -224,6 +243,7 @@ impl FileChooser {
         options: SaveFilesOptions,
     ) -> PortalResponse<FileChooserResult> {
         self.run(
+            connection,
             handle,
             app_id,
             parent_window,
@@ -242,7 +262,6 @@ pub enum Msg {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Args {
-    #[allow(dead_code)]
     pub handle: zbus::ObjectPath<'static>,
     #[allow(dead_code)]
     pub app_id: String,
@@ -396,6 +415,26 @@ pub fn update_msg(
             }
         },
     }
+}
+
+/// WMDE: closes the dialog of a request the frontend closed, see `FileChooser::run`. The
+/// response is already `Cancelled`; the dialog is dropped and its window closed.
+pub fn cancel(
+    portal: &mut CosmicPortal,
+    handle: zbus::ObjectPath<'static>,
+) -> cosmic::Task<cosmic::Action<AppMsg>> {
+    let Some(id) = portal
+        .file_choosers
+        .iter()
+        .find_map(|(id, (args, _dialog))| (args.handle == handle).then_some(*id))
+    else {
+        return cosmic::Task::none();
+    };
+    let Some((_args, dialog)) = portal.file_choosers.remove(&id) else {
+        return cosmic::Task::none();
+    };
+    tracing::debug!("file chooser {handle} closed by the frontend");
+    window::close(dialog.window_id())
 }
 
 pub fn update_args(portal: &mut CosmicPortal, args: Args) -> cosmic::Task<cosmic::Action<AppMsg>> {

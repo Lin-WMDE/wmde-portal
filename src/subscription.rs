@@ -24,6 +24,8 @@ pub enum Event {
     FileChooser(crate::file_chooser::Args),
     Screencast(crate::screencast_dialog::Args),
     CancelScreencast(zbus::ObjectPath<'static>),
+    // WMDE: the frontend closed a FileChooser request; the handle names its dialog.
+    CancelFileChooser(zbus::ObjectPath<'static>),
     RemoteDesktop(crate::remote_desktop_dialog::Args),
     CancelRemoteDesktop(zbus::ObjectPath<'static>),
     Accent(Srgba),
@@ -133,6 +135,11 @@ pub(crate) async fn process_changes(
                     Event::FileChooser(args) => {
                         if let Err(err) = output.send(Event::FileChooser(args)).await {
                             tracing::error!("Error sending access event: {:?}", err);
+                        };
+                    }
+                    Event::CancelFileChooser(handle) => {
+                        if let Err(err) = output.send(Event::CancelFileChooser(handle)).await {
+                            tracing::error!("Error sending file chooser cancel: {:?}", err);
                         };
                     }
                     Event::Screencast(args) => {

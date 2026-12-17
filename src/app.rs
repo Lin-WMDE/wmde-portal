@@ -131,6 +131,9 @@ impl cosmic::Application for CosmicPortal {
             Msg::Portal(e) => match e {
                 subscription::Event::Access(args) => access::update_args(self, args),
                 subscription::Event::FileChooser(args) => file_chooser::update_args(self, args),
+                subscription::Event::CancelFileChooser(handle) => {
+                    file_chooser::cancel(self, handle)
+                }
                 subscription::Event::Screencast(args) => screencast_dialog::update_args(self, args),
                 subscription::Event::CancelScreencast(handle) => {
                     screencast_dialog::cancel(self, handle)
