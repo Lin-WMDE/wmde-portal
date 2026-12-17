@@ -164,9 +164,9 @@ impl AccessDialogArgs {
     pub(crate) fn get_surface(&mut self) -> cosmic::Task<cosmic::Action<crate::app::Msg>> {
         if self.options.modal.unwrap_or_default() {
             // create a modal surface
-            // WMDE: client side decorations with the dialog title bar. Left to the
-            // compositor, the window would get the normal title bar, since nothing about it
-            // reads as a dialog there: it has no fixed size and iced sets no xdg parent.
+            // WMDE: client side decorations with the dialog title bar. Without a parent
+            // window in the request nothing about the window reads as a dialog to the
+            // compositor: it has no fixed size, and it would get the normal title bar.
             let (id, task) = window::open(window::Settings {
                 resizable: false,
                 // Paired with `resizable`: the client side drag-resize handler reads only
@@ -174,6 +174,14 @@ impl AccessDialogArgs {
                 resize_border: 0,
                 decorations: false,
                 transparent: true,
+                // WMDE: a modal child of the requesting program's window, imported through
+                // xdg-foreign: the compositor centres the dialog on it and keeps that window
+                // from taking the focus. An `x11:` or empty `parent_window` sets no parent.
+                platform_specific: window::settings::PlatformSpecific {
+                    foreign_parent: Some(self.parent_window.clone()),
+                    modal: true,
+                    ..Default::default()
+                },
                 ..Default::default()
             });
             self.access_id = id;

@@ -462,7 +462,11 @@ pub fn update_args(portal: &mut CosmicPortal, args: Args) -> cosmic::Task<cosmic
             DialogKind::OpenFolder
         }
     };
-    let mut settings = DialogSettings::new().kind(kind);
+    // WMDE: a modal child of the requesting program's window, imported through xdg-foreign:
+    // the compositor centres the dialog on it. An `x11:` or empty `parent_window` sets none.
+    let mut settings = DialogSettings::new()
+        .kind(kind)
+        .foreign_parent(Some(args.parent_window.clone()));
     //TODO: setting app_id breaks dialog floating: .app_id(args.app_id.clone());
     if let Some(path) = args.options.current_folder() {
         settings = settings.path(path);
