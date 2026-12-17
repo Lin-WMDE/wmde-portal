@@ -161,8 +161,20 @@ pub(crate) struct AccessDialogArgs {
 }
 
 impl AccessDialogArgs {
+    /// WMDE: whether the dialog is a window modal to the requesting program's window, rather
+    /// than a layer surface in the middle of the screen. `modal` defaults to true, as the
+    /// portal specification has it, but only a Wayland `parent_window` gives the window a
+    /// place: a request without one keeps the layer surface.
+    pub(crate) fn in_window(&self) -> bool {
+        self.options.modal != Some(false)
+            && self
+                .parent_window
+                .strip_prefix("wayland:")
+                .is_some_and(|handle| !handle.is_empty())
+    }
+
     pub(crate) fn get_surface(&mut self) -> cosmic::Task<cosmic::Action<crate::app::Msg>> {
-        if self.options.modal.unwrap_or_default() {
+        if self.in_window() {
             // create a modal surface
             // WMDE: client side decorations with the dialog title bar. Without a parent
             // window in the request nothing about the window reads as a dialog to the
@@ -176,7 +188,7 @@ impl AccessDialogArgs {
                 transparent: true,
                 // WMDE: a modal child of the requesting program's window, imported through
                 // xdg-foreign: the compositor centres the dialog on it and keeps that window
-                // from taking the focus. An `x11:` or empty `parent_window` sets no parent.
+                // from taking the focus.
                 platform_specific: window::settings::PlatformSpecific {
                     foreign_parent: Some(self.parent_window.clone()),
                     modal: true,
@@ -213,7 +225,7 @@ impl AccessDialogArgs {
     }
 
     pub(crate) fn destroy_surface(&self) -> cosmic::Task<cosmic::Action<crate::app::Msg>> {
-        if self.options.modal.unwrap_or_default() {
+        if self.in_window() {
             window::close(self.access_id)
         } else {
             destroy_layer_surface(self.access_id)
@@ -282,7 +294,7 @@ pub(crate) fn view(portal: &CosmicPortal) -> cosmic::Element<'_, Msg> {
     .on_press(Msg::Allow)
     .class(cosmic::theme::Button::Suggested);
 
-    let modal = args.options.modal.unwrap_or_default();
+    let modal = args.in_window();
 
     // WMDE: a modal window names itself in its title bar, so the card does not repeat it.
     let mut dialog = widget::dialog();
