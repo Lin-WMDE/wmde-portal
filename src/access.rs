@@ -18,7 +18,7 @@ use tokio::sync::mpsc::Sender;
 use crate::app::CosmicPortal;
 use crate::wayland::WaylandHelper;
 use crate::widget::keyboard_wrapper::KeyboardWrapper;
-use crate::{PortalResponse, fl, subscription};
+use crate::{PortalResponse, Request, fl, subscription};
 
 /// Width `widget::dialog` gives its card when none is set.
 const DIALOG_WIDTH: f32 = 570.0;
@@ -58,6 +58,7 @@ impl Access {
     #[allow(clippy::too_many_arguments)]
     async fn access_dialog(
         &self,
+        #[zbus(connection)] connection: &zbus::Connection,
         handle: zbus::ObjectPath<'_>,
         app_id: &str,
         parent_window: &str,
@@ -93,30 +94,42 @@ impl Access {
             })
             .filter(|(_, value)| !value.is_empty())
             .collect();
-        if let Err(err) = self
-            .tx
-            .send(subscription::Event::Access(AccessDialogArgs {
-                handle: handle.to_owned(),
-                app_id: app_id.to_string(),
-                parent_window: parent_window.to_string(),
-                title: title.to_string(),
-                subtitle: subtitle.to_string(),
-                body: body.to_string(),
-                options,
-                active_choices,
-                choice_labels,
-                tx,
-                access_id: window::Id::NONE,
-            }))
-            .await
-        {
-            tracing::error!("Failed to send access dialog event, {err}");
-        }
-        if let Some(res) = rx.recv().await {
-            res
-        } else {
-            PortalResponse::Cancelled::<AccessDialogResult>
-        }
+        // WMDE: the request is exported as `org.freedesktop.impl.portal.Request` at `handle`
+        // while the dialog is open; the frontend's `Close` - the calling program cancelled or
+        // left the bus - closes the dialog, see `cancel`.
+        let on_cancel = || async {
+            let _ = self
+                .tx
+                .send(subscription::Event::CancelAccess(handle.to_owned()))
+                .await;
+        };
+        Request::run(connection, &handle, on_cancel, async {
+            if let Err(err) = self
+                .tx
+                .send(subscription::Event::Access(AccessDialogArgs {
+                    handle: handle.to_owned(),
+                    app_id: app_id.to_string(),
+                    parent_window: parent_window.to_string(),
+                    title: title.to_string(),
+                    subtitle: subtitle.to_string(),
+                    body: body.to_string(),
+                    options,
+                    active_choices,
+                    choice_labels,
+                    tx,
+                    access_id: window::Id::NONE,
+                }))
+                .await
+            {
+                tracing::error!("Failed to send access dialog event, {err}");
+            }
+            if let Some(res) = rx.recv().await {
+                res
+            } else {
+                PortalResponse::Cancelled::<AccessDialogResult>
+            }
+        })
+        .await
     }
 }
 
@@ -391,6 +404,26 @@ pub fn update_msg(
         }
     }
 }
+/// WMDE: closes the dialog of a request the frontend closed. The response is already
+/// `Cancelled`; only the surface is left to destroy.
+pub fn cancel(
+    portal: &mut CosmicPortal,
+    handle: zbus::ObjectPath<'static>,
+) -> cosmic::Task<cosmic::Action<crate::app::Msg>> {
+    if !portal
+        .access_args
+        .as_ref()
+        .is_some_and(|args| args.handle == handle)
+    {
+        return cosmic::Task::none();
+    }
+    let Some(args) = portal.access_args.take() else {
+        return cosmic::Task::none();
+    };
+    tracing::debug!("access dialog {handle} closed by the frontend");
+    args.destroy_surface()
+}
+
 pub fn update_args(
     portal: &mut CosmicPortal,
     mut msg: AccessDialogArgs,

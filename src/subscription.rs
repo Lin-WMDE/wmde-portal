@@ -21,6 +21,8 @@ use crate::{
 #[derive(Clone, Debug)]
 pub enum Event {
     Access(crate::access::AccessDialogArgs),
+    // WMDE: the frontend closed an Access request; the handle names its dialog.
+    CancelAccess(zbus::ObjectPath<'static>),
     FileChooser(crate::file_chooser::Args),
     Screencast(crate::screencast_dialog::Args),
     CancelScreencast(zbus::ObjectPath<'static>),
@@ -130,6 +132,11 @@ pub(crate) async fn process_changes(
                     Event::Access(args) => {
                         if let Err(err) = output.send(Event::Access(args)).await {
                             tracing::error!("Error sending access event: {:?}", err);
+                        };
+                    }
+                    Event::CancelAccess(handle) => {
+                        if let Err(err) = output.send(Event::CancelAccess(handle)).await {
+                            tracing::error!("Error sending access cancel: {:?}", err);
                         };
                     }
                     Event::FileChooser(args) => {

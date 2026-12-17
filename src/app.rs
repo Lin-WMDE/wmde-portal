@@ -130,6 +130,7 @@ impl cosmic::Application for CosmicPortal {
             Msg::FileChooser(id, m) => file_chooser::update_msg(self, id, m),
             Msg::Portal(e) => match e {
                 subscription::Event::Access(args) => access::update_args(self, args),
+                subscription::Event::CancelAccess(handle) => access::cancel(self, handle),
                 subscription::Event::FileChooser(args) => file_chooser::update_args(self, args),
                 subscription::Event::CancelFileChooser(handle) => {
                     file_chooser::cancel(self, handle)
