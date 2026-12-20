@@ -10,6 +10,7 @@ use zbus::object_server::{InterfaceRef, SignalEmitter};
 mod access;
 mod app;
 mod buffer;
+mod dbus;
 mod documents;
 mod file_chooser;
 mod gnome_interface;
@@ -397,6 +398,20 @@ fn main() -> cosmic::iced::Result {
     log_panics::init();
 
     localize::localize();
+
+    if let Err(err) = dbus::start() {
+        tracing::error!(?err, "Cannot serve the portal on the session bus");
+        std::process::exit(1);
+    }
+    // The iced app needs a wayland display; without one the portal still answers Settings.
+    if let Err(err) = wayland_client::Connection::connect_to_env() {
+        tracing::warn!(
+            ?err,
+            "No wayland display: serving Settings and Screenshot only"
+        );
+        dbus::serve_without_windows();
+        return Ok(());
+    }
 
     app::run()
 }

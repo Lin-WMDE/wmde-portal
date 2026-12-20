@@ -352,19 +352,18 @@ impl CursorSession {
 }
 
 impl WaylandHelper {
-    pub fn new(conn: wayland_client::Connection) -> Self {
-        // Fatal on purpose: the portal is D-Bus activated inside a running wayland
-        // session, so a failure here means a broken/absent compositor socket. Use a
-        // diagnostic panic rather than a bare unwrap. (Serving the Settings interface
-        // headless - without wayland - would require decoupling the zbus server from
-        // the iced app; tracked separately.)
+    /// `None` when the compositor's globals cannot be had: the interfaces that capture or
+    /// open dialogs then stay away, and Settings, served apart from them, goes on answering.
+    pub fn new(conn: wayland_client::Connection) -> Option<Self> {
         let (globals, mut event_queue) = registry_queue_init(&conn)
-            .expect("wayland registry init failed - portal requires a running wayland compositor");
+            .inspect_err(|err| tracing::error!(?err, "wayland registry init failed"))
+            .ok()?;
         let qh = event_queue.handle();
         let registry_state = RegistryState::new(&globals);
         let screencopy_state = ScreencopyState::new(&globals, &qh);
-        let shm_state =
-            Shm::bind(&globals, &qh).expect("wl_shm unavailable - required for capture buffers");
+        let shm_state = Shm::bind(&globals, &qh)
+            .inspect_err(|err| tracing::error!(?err, "wl_shm unavailable, needed for captures"))
+            .ok()?;
         let zwp_dmabuf = globals.bind(&qh, 4..=4, sctk::globals::GlobalData).ok();
         let wayland_helper = WaylandHelper {
             inner: Arc::new(WaylandHelperInner {
@@ -461,7 +460,7 @@ impl WaylandHelper {
             }
         });
 
-        wayland_helper
+        Some(wayland_helper)
     }
 
     /// Whether the wayland dispatch thread is still running. Once it exits (an

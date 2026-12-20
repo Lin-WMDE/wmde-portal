@@ -145,18 +145,9 @@ impl cosmic::Application for CosmicPortal {
                 subscription::Event::CancelRemoteDesktop(handle) => {
                     remote_desktop_dialog::cancel(self, handle).map(cosmic::Action::App)
                 }
-                subscription::Event::Accent(_)
-                | subscription::Event::IsDark(_)
-                | subscription::Event::HighContrast(_)
-                | subscription::Event::InterfaceLook(_)
-                | subscription::Event::InterfaceCursor(_) => cosmic::iced::Task::none(),
                 subscription::Event::Init(tx) => {
                     self.tx = Some(tx);
                     Task::none()
-                }
-                subscription::Event::NameLost => {
-                    tracing::warn!("'{}' name on bus lost. Exiting.", crate::DBUS_NAME);
-                    cosmic::iced::exit()
                 }
             },
             Msg::Screencast(m) => screencast_dialog::update_msg(self, m),
@@ -172,7 +163,7 @@ impl cosmic::Application for CosmicPortal {
                     && let Some(backend) = wl_output.backend().upgrade()
                 {
                     let conn = Connection::from_backend(backend);
-                    self.wayland_helper = Some(crate::wayland::WaylandHelper::new(conn));
+                    self.wayland_helper = crate::wayland::WaylandHelper::new(conn);
                 }
 
                 cosmic::iced::Task::none()
@@ -228,70 +219,5 @@ impl cosmic::Application for CosmicPortal {
             );
         }
         Subscription::batch(subscriptions)
-    }
-
-    fn system_theme_mode_update(
-        &mut self,
-        _keys: &[&'static str],
-        new_theme: &cosmic::cosmic_theme::ThemeMode,
-    ) -> app::Task<Self::Message> {
-        let old = self.core.system_is_dark();
-        let new = new_theme.is_dark;
-        if new != old
-            && let Some(tx) = self.tx.clone()
-        {
-            tokio::spawn(async move {
-                _ = tx.send(subscription::Event::IsDark(new)).await;
-            });
-        }
-        Task::none()
-    }
-
-    fn system_theme_update(
-        &mut self,
-        _keys: &[&'static str],
-        new_theme: &cosmic::cosmic_theme::Theme,
-    ) -> cosmic::iced::Task<cosmic::Action<Self::Message>> {
-        let old = self.core.system_theme().cosmic();
-        let mut msgs = Vec::with_capacity(3);
-
-        if old.accent_color() != new_theme.accent_color() {
-            msgs.push(subscription::Event::Accent(new_theme.accent_color()));
-        }
-        if old.is_high_contrast != new_theme.is_high_contrast {
-            msgs.push(subscription::Event::HighContrast(
-                new_theme.is_high_contrast,
-            ));
-        }
-        // WMDE: the theme's icon theme and fonts are org.gnome.desktop.interface keys too.
-        if (old.icon_theme != new_theme.icon_theme
-            || old.font.family != new_theme.font.family
-            || old.mono_font.family != new_theme.mono_font.family)
-            && let Some(tx) = self.tx.clone()
-        {
-            let icon_theme = new_theme.icon_theme.clone();
-            let font_family = new_theme.font.family.clone();
-            let mono_family = new_theme.mono_font.family.clone();
-            tokio::spawn(async move {
-                // `Look::new` runs gsettings for the font sizes.
-                let look = tokio::task::spawn_blocking(move || {
-                    crate::gnome_interface::Look::new(icon_theme, &font_family, &mono_family)
-                })
-                .await;
-                if let Ok(look) = look {
-                    _ = tx.send(subscription::Event::InterfaceLook(look)).await;
-                }
-            });
-        }
-        {
-            if let Some(tx) = self.tx.clone() {
-                tokio::spawn(async move {
-                    for msg in msgs {
-                        _ = tx.send(msg).await;
-                    }
-                });
-            }
-        }
-        Task::none()
     }
 }
