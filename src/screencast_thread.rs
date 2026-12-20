@@ -626,7 +626,8 @@ fn start_stream(
     let (node_id_tx, node_id_rx) = oneshot::channel();
 
     let session = wayland_helper
-        .capture_source_session(capture_source.clone(), cursor_mode == CursorMode::Embedded);
+        .capture_source_session(capture_source.clone(), cursor_mode == CursorMode::Embedded)
+        .ok_or_else(|| anyhow::anyhow!("the compositor cannot capture this source"))?;
     let mut cursor_session = None;
     let mut cursor_frame = None;
     if cursor_mode == CursorMode::Metadata {

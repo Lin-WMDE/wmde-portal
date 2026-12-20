@@ -226,7 +226,8 @@ struct SessionState {
 
 struct SessionInner {
     wayland_helper: WaylandHelper,
-    capture_session: CaptureSession,
+    /// `None` only inside `capture_source_session`, which gives no `Session` out then.
+    capture_session: Option<CaptureSession>,
     condvar: Condvar,
     state: Mutex<SessionState>,
 }
@@ -283,8 +284,11 @@ impl Session {
         buffer: &wl_buffer::WlBuffer,
         buffer_damage: &[Rect],
     ) -> Result<Frame, WEnum<FailureReason>> {
+        let Some(capture_session) = &self.0.capture_session else {
+            return Err(WEnum::Value(FailureReason::Stopped));
+        };
         let (sender, receiver) = oneshot::channel();
-        self.0.capture_session.capture(
+        capture_session.capture(
             buffer,
             buffer_damage,
             &self.0.wayland_helper.inner.qh,
@@ -509,14 +513,18 @@ impl WaylandHelper {
         }
     }
 
-    pub fn capture_source_session(&self, source: CaptureSource, overlay_cursor: bool) -> Session {
-        Session(Arc::new_cyclic(|weak_session| {
+    /// `None` when the compositor cannot capture this kind of source.
+    pub fn capture_source_session(
+        &self,
+        source: CaptureSource,
+        overlay_cursor: bool,
+    ) -> Option<Session> {
+        let session = Session(Arc::new_cyclic(|weak_session| {
             let options = if overlay_cursor {
                 CaptureOptions::PaintCursors
             } else {
                 CaptureOptions::empty()
             };
-            // Unwrap: cosmic-comp should always support this capture
             let capture_session = self
                 .inner
                 .capturer
@@ -529,7 +537,8 @@ impl WaylandHelper {
                         session_data: Default::default(),
                     },
                 )
-                .unwrap();
+                .inspect_err(|err| tracing::error!("cannot create a capture session: {}", err))
+                .ok();
 
             if let Err(err) = self.inner.conn.flush() {
                 tracing::warn!(
@@ -544,7 +553,8 @@ impl WaylandHelper {
                 condvar: Condvar::new(),
                 state: Default::default(),
             }
-        }))
+        }));
+        session.0.capture_session.is_some().then_some(session)
     }
 
     pub async fn capture_source_shm(
@@ -561,7 +571,7 @@ impl WaylandHelper {
             return None;
         }
 
-        let session = self.capture_source_session(source, overlay_cursor);
+        let session = self.capture_source_session(source, overlay_cursor)?;
 
         // TODO: Check that format has been advertised in `Formats`
         let (width, height) = session
