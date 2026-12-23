@@ -26,7 +26,8 @@ options=('!lto' '!debug')
 # backend has to be there from the first session: installed later with gtk4, it stays
 # unused until the frontend restarts, and GTK4 apps on Wayland fall back to a missing
 # icon theme meanwhile.
-depends=('glibc' 'gcc-libs' 'glib2' 'libxkbcommon' 'wayland' 'mesa' 'fontconfig'
+# noto-fonts: the toolkit embeds no fonts, the interface is drawn with Noto Sans.
+depends=('glibc' 'gcc-libs' 'noto-fonts' 'glib2' 'libxkbcommon' 'wayland' 'mesa' 'fontconfig'
          'freetype2' 'pipewire' 'xdg-desktop-portal' 'xdg-desktop-portal-gtk')
 # makedepends: toolchain/libs that build the fork in Docker + pipewire headers for
 # the pipewire-sys/spa-sys bindgen build.
