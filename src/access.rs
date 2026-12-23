@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_variables)]
 
-use cosmic::Apply;
-use cosmic::app::{Chrome, frame_class};
+use cosmic::Application;
+use cosmic::app::{WindowAction, WindowType};
 use cosmic::iced::keyboard::Key;
 use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::platform_specific::shell::commands::layer_surface::destroy_layer_surface;
@@ -9,7 +9,7 @@ use cosmic::iced::runtime::platform_specific::wayland::layer_surface::{
     IcedOutput, SctkLayerSurfaceSettings,
 };
 use cosmic::iced::widget::{column, row};
-use cosmic::iced::{Alignment, Length, window};
+use cosmic::iced::{Alignment, window};
 use cosmic::widget::autosize::autosize;
 use cosmic::widget::{self, Column, Id, button, dropdown, icon, text};
 use std::collections::HashMap;
@@ -19,9 +19,6 @@ use crate::app::CosmicPortal;
 use crate::wayland::WaylandHelper;
 use crate::widget::keyboard_wrapper::KeyboardWrapper;
 use crate::{PortalResponse, Request, fl, subscription};
-
-/// Width `widget::dialog` gives its card when none is set.
-const DIALOG_WIDTH: f32 = 570.0;
 
 //(ID returned with the response, choices (ID, label), label, initial selection or "" meaning the portal should choose)
 type AccessDialogChoice = (String, String, Vec<(String, String)>, String);
@@ -176,26 +173,13 @@ impl AccessDialogArgs {
     pub(crate) fn get_surface(&mut self) -> cosmic::Task<cosmic::Action<crate::app::Msg>> {
         if self.in_window() {
             // create a modal surface
-            // WMDE: client side decorations with the dialog title bar. Without a parent
-            // window in the request nothing about the window reads as a dialog to the
-            // compositor: it has no fixed size, and it would get the normal title bar.
-            let (id, task) = window::open(window::Settings {
-                resizable: false,
-                // Paired with `resizable`: the client side drag-resize handler reads only
-                // this border, never `resizable`.
-                resize_border: 0,
-                decorations: false,
-                transparent: true,
-                // WMDE: a modal child of the requesting program's window, imported through
-                // xdg-foreign: the compositor centres the dialog on it and keeps that window
-                // from taking the focus.
-                platform_specific: window::settings::PlatformSpecific {
-                    foreign_parent: Some(self.parent_window.clone()),
-                    modal: true,
-                    ..Default::default()
-                },
-                ..Default::default()
-            });
+            let mut settings = WindowType::Dialog.settings(CosmicPortal::APP_ID);
+            // WMDE: a modal child of the requesting program's window, imported through
+            // xdg-foreign: the compositor centres the dialog on it and keeps that window from
+            // taking the focus.
+            settings.platform_specific.foreign_parent = Some(self.parent_window.clone());
+            settings.platform_specific.modal = true;
+            let (id, task) = window::open(settings);
             self.access_id = id;
             task.discard()
         } else {
@@ -316,25 +300,19 @@ pub(crate) fn view(portal: &CosmicPortal) -> cosmic::Element<'_, Msg> {
         },
     );
 
-    let content: cosmic::Element<'_, Msg> = if modal {
-        // The window sizes itself to its content, so it cannot take a preset's fixed-size
-        // frame. The title bar is pinned to the card's width: left to fill, it would take
-        // the whole of autosize's unbounded limits.
-        column![
-            widget::container(
-                Chrome::dialog(args.title.as_str(), Msg::Cancel, Msg::Drag)
-                    .header(&portal.core, args.access_id)
-            )
-            .width(Length::Fixed(DIALOG_WIDTH)),
+    if modal {
+        return WindowType::Dialog.view(
+            &portal.core,
+            args.access_id,
+            args.title.as_str(),
+            |action| match action {
+                WindowAction::Drag => Msg::Drag,
+                // A dialog has no other button than close, and that is its Cancel.
+                _ => Msg::Cancel,
+            },
             content,
-        ]
-        .apply(widget::container)
-        .padding(1)
-        .class(frame_class())
-        .into()
-    } else {
-        content.into()
-    };
+        );
+    }
 
     autosize(content, Id::new(args.app_id.clone()))
         .min_width(1.)
