@@ -124,6 +124,16 @@ impl cosmic::Application for CosmicPortal {
         }
     }
 
+    /// WMDE: an access request closed from outside, such as with a keyboard shortcut, is
+    /// cancelled. A request that has been answered is gone from `access_args` before its
+    /// window closes, so it is not answered twice.
+    fn on_close_requested(&self, id: window::Id) -> Option<Self::Message> {
+        self.access_args
+            .as_ref()
+            .is_some_and(|args| args.access_id == id)
+            .then_some(Msg::Access(access::Msg::Cancel))
+    }
+
     fn update(&mut self, message: Self::Message) -> cosmic::Task<cosmic::Action<Self::Message>> {
         match message {
             Msg::Access(m) => access::update_msg(self, m),
