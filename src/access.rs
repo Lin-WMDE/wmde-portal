@@ -286,19 +286,21 @@ pub(crate) fn view(portal: &CosmicPortal) -> cosmic::Element<'_, Msg> {
         dialog = dialog.title(&args.title);
     }
 
-    let content = KeyboardWrapper::new(
-        dialog
-            .body(&args.subtitle)
-            .control(control)
-            .icon(icon)
-            .secondary_action(cancel_button)
-            .primary_action(allow_button),
-        |key, _| match key {
-            Key::Named(Named::Enter) => Some(Msg::Allow),
-            Key::Named(Named::Escape) => Some(Msg::Cancel),
-            _ => None,
-        },
-    );
+    let content = || {
+        KeyboardWrapper::new(
+            dialog
+                .body(&args.subtitle)
+                .control(control)
+                .icon(icon)
+                .secondary_action(cancel_button)
+                .primary_action(allow_button),
+            |key, _| match key {
+                Key::Named(Named::Enter) => Some(Msg::Allow),
+                Key::Named(Named::Escape) => Some(Msg::Cancel),
+                _ => None,
+            },
+        )
+    };
 
     if modal {
         return WindowType::Dialog.view(
@@ -310,11 +312,12 @@ pub(crate) fn view(portal: &CosmicPortal) -> cosmic::Element<'_, Msg> {
                 // A dialog has no other button than close, and that is its Cancel.
                 _ => Msg::Cancel,
             },
-            content,
+            // WMDE: laid out as the body of the window, not as a card with a border of its own.
+            widget::dialog::in_window(content),
         );
     }
 
-    autosize(content, Id::new(args.app_id.clone()))
+    autosize(content(), Id::new(args.app_id.clone()))
         .min_width(1.)
         .min_height(1.)
         .into()
